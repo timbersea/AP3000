@@ -8,6 +8,7 @@ import org.junit.jupiter.api.Test;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertNotNull;
+import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 class GlobalContextTest {
@@ -146,6 +147,59 @@ class GlobalContextTest {
 
         GlobalContext.completeResponse(outbound.getReply(new byte[]{9}));
         assertEquals(9, async.get(2, java.util.concurrent.TimeUnit.SECONDS).getData()[0]);
+        GlobalContext.offline(ctx);
+    }
+
+    @Test
+    void requestAndResponse_rejectsDuplicatePendingMessageId() throws Exception {
+        int pileCode = 50005;
+        ChannelHandlerContext ctx = org.mockito.Mockito.mock(ChannelHandlerContext.class);
+        io.netty.channel.Channel channel = org.mockito.Mockito.mock(io.netty.channel.Channel.class,
+                org.mockito.Mockito.RETURNS_DEEP_STUBS);
+        org.mockito.Mockito.when(ctx.channel()).thenReturn(channel);
+        org.mockito.Mockito.when(channel.isActive()).thenReturn(true);
+
+        io.netty.util.Attribute<Long> tsAttr = org.mockito.Mockito.mock(io.netty.util.Attribute.class);
+        org.mockito.Mockito.when(channel.attr(GlobalContext.activeTimestamp)).thenReturn(tsAttr);
+        org.mockito.Mockito.when(tsAttr.get()).thenReturn(System.currentTimeMillis());
+
+        io.netty.util.Attribute<Integer> pileAttr = org.mockito.Mockito.mock(io.netty.util.Attribute.class);
+        org.mockito.Mockito.when(channel.attr(GlobalContext.pileCodeAttr)).thenReturn(pileAttr);
+        org.mockito.Mockito.when(pileAttr.get()).thenReturn(pileCode);
+
+        io.netty.util.Attribute<Byte> typeAttr = org.mockito.Mockito.mock(io.netty.util.Attribute.class);
+        org.mockito.Mockito.when(channel.attr(GlobalContext.deviceTypeAttr)).thenReturn(typeAttr);
+        org.mockito.Mockito.when(typeAttr.get()).thenReturn((byte) 2);
+
+        java.util.concurrent.atomic.AtomicInteger writes = new java.util.concurrent.atomic.AtomicInteger();
+        org.mockito.Mockito.when(ctx.writeAndFlush(org.mockito.ArgumentMatchers.any())).thenAnswer(invocation -> {
+            UDianPackage req = invocation.getArgument(0);
+            if (writes.incrementAndGet() == 2) {
+                GlobalContext.completeResponse(req.getReply(new byte[]{9}));
+            }
+            return org.mockito.Mockito.mock(io.netty.channel.ChannelFuture.class);
+        });
+
+        GlobalContext.online(pileCode, ctx);
+        UDianPackage firstRequest = new UDianPackage(pileCode, (byte) 0x87, new byte[0]);
+        firstRequest.setMessageId((short) 0x1234);
+        java.util.concurrent.CompletableFuture<UDianPackage> first =
+                java.util.concurrent.CompletableFuture.supplyAsync(() -> GlobalContext.requestAndResponse(firstRequest));
+
+        long deadline = System.currentTimeMillis() + 2000;
+        while (writes.get() < 1 && System.currentTimeMillis() < deadline) {
+            java.util.concurrent.TimeUnit.MILLISECONDS.sleep(10);
+        }
+        assertEquals(1, writes.get());
+
+        UDianPackage duplicate = new UDianPackage(pileCode, (byte) 0x87, new byte[0]);
+        duplicate.setMessageId((short) 0x1234);
+        assertThrows(IllegalStateException.class, () -> GlobalContext.requestAndResponse(duplicate),
+                "同一 pileCode + messageId 的并发请求不应覆盖已有等待项");
+        assertEquals(1, writes.get(), "重复请求不应再写出");
+
+        GlobalContext.completeResponse(firstRequest.getReply(new byte[]{7}));
+        assertEquals(7, first.get(2, java.util.concurrent.TimeUnit.SECONDS).getData()[0]);
         GlobalContext.offline(ctx);
     }
 

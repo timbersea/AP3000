@@ -53,7 +53,7 @@ public class MessageHandler extends SimpleChannelInboundHandler<UDianPackage> {
                     byte portNum = heatBeat.getPortNum();
                     byte[] portStatus = new byte[portNum];
                     short[] currentPower = new short[portNum];
-                    short[] peakPower = new short[portNum * 2];
+                    short[] peakPower = new short[portNum];
 
                     for (int i = 0; i < portNum; i++) {
                         portStatus[i] = data.readByte();
@@ -121,12 +121,15 @@ public class MessageHandler extends SimpleChannelInboundHandler<UDianPackage> {
                 case 0x22: {
                     int number = (int) (System.currentTimeMillis() / 1000);
                     ByteBuf byteArray = Unpooled.buffer(4);
-                    byteArray.writeByte(number & 0x000000FF);
-                    byteArray.writeByte(number >> 8);
-                    byteArray.writeByte(number >> 16);
-                    byteArray.writeByte(number >> 24);
-                    ctx.writeAndFlush(msg.getReply(UDianPackage.toByteArray(byteArray)));
-                    byteArray.release();
+                    try {
+                        byteArray.writeByte(number & 0x000000FF);
+                        byteArray.writeByte(number >> 8);
+                        byteArray.writeByte(number >> 16);
+                        byteArray.writeByte(number >> 24);
+                        ctx.writeAndFlush(msg.getReply(UDianPackage.toByteArray(byteArray)));
+                    } finally {
+                        byteArray.release();
+                    }
                     break;
                 }
                 //收到设备上报的刷卡消息
@@ -147,14 +150,20 @@ public class MessageHandler extends SimpleChannelInboundHandler<UDianPackage> {
                         swipingCard.setCard2(bytes);
                     }
                     SwipingCardResp swipingCardResp = new SwipingCardResp();
+                    swipingCardResp.setCardId(swipingCard.getCardId());
+                    swipingCardResp.setPort(swipingCard.getPort());
+                    swipingCardResp.setStatus((byte) 0);
                     ByteBuf buffer = Unpooled.buffer(11);
-                    buffer.writeIntLE(swipingCard.getCardId());
-                    buffer.writeByte(swipingCard.getCardType());
-                    buffer.writeByte(swipingCardResp.getFeeType());
-                    buffer.writeIntLE(swipingCardResp.getBalanceValidateDate());
-                    buffer.writeByte(swipingCard.getPort());
-                    ctx.writeAndFlush(msg.getReply(UDianPackage.toByteArray(buffer)));
-                    buffer.release();
+                    try {
+                        buffer.writeIntLE(swipingCardResp.getCardId());
+                        buffer.writeByte(swipingCardResp.getStatus());
+                        buffer.writeByte(swipingCardResp.getFeeType());
+                        buffer.writeIntLE(swipingCardResp.getBalanceValidateDate());
+                        buffer.writeByte(swipingCardResp.getPort());
+                        ctx.writeAndFlush(msg.getReply(UDianPackage.toByteArray(buffer)));
+                    } finally {
+                        buffer.release();
+                    }
                     break;
                 }
                 //订单结算消息
@@ -193,10 +202,13 @@ public class MessageHandler extends SimpleChannelInboundHandler<UDianPackage> {
                     chargePortOrderConfirm.setOrderId(data.readLongLE() + "");
                     log.info("data = [{}]", chargePortOrderConfirm);
                     ByteBuf buffer = Unpooled.buffer(2);
-                    buffer.writeByte(chargePortOrderConfirm.getPort());
-                    buffer.writeByte(0);
-                    ctx.writeAndFlush(msg.getReply(UDianPackage.toByteArray(buffer)));
-                    buffer.release();
+                    try {
+                        buffer.writeByte(chargePortOrderConfirm.getPort());
+                        buffer.writeByte(0);
+                        ctx.writeAndFlush(msg.getReply(UDianPackage.toByteArray(buffer)));
+                    } finally {
+                        buffer.release();
+                    }
                     break;
                 }
                 //充电口功率心跳数据
@@ -230,7 +242,8 @@ public class MessageHandler extends SimpleChannelInboundHandler<UDianPackage> {
                     break;
                 }
                 case 0x42: {
-                    log.info("data = [{}] {}", data.readByte(), data.readByte());
+                    byte pushType = data.readByte();
+                    log.info("0x42 alarm pushType = [{}]", pushType);
                     break;
                 }
                 //订单结束
@@ -266,7 +279,7 @@ public class MessageHandler extends SimpleChannelInboundHandler<UDianPackage> {
                     data.skipBytes(8);
                     long orderNo = data.readLongLE();
                     byte port = data.readByte();
-                    byte waitPort = data.readByte();
+                    short waitPort = data.readShortLE();
                     log.info("0x82 :response:[{}] orderNo:[{}] port:[{}] waitPort:[{}]", response, orderNo, port,
                             waitPort);
                     break;
@@ -316,7 +329,7 @@ public class MessageHandler extends SimpleChannelInboundHandler<UDianPackage> {
 
     @Override
     public void exceptionCaught(ChannelHandlerContext ctx, Throwable cause) {
-        log.error("exceptionCaught:ctx = {} , cause = {}", ctx, cause);
+        log.error("exceptionCaught: ctx = {}", ctx, cause);
         Integer pileCode = ctx.channel().attr(pileCodeAttr).get();
         if (pileCode != null) {
             log.info("offline: pileCode:[{}]  channelHandlerContext = [{}]", pileCode, ctx);

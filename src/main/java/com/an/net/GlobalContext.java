@@ -74,21 +74,26 @@ public class GlobalContext {
         int routePileCode = uDianPackage.getOutboundPileCode();
         long key = pendingKey(routePileCode, uDianPackage.getMessageId());
         CompletableFuture<UDianPackage> future = new CompletableFuture<>();
-        completableFutureMap.put(key, new PendingRequest(future, uDianPackage.getCommand()));
+        PendingRequest pending = new PendingRequest(future, uDianPackage.getCommand());
+        if (completableFutureMap.putIfAbsent(key, pending) != null) {
+            throw new IllegalStateException("duplicate pending request for pileCode=" + routePileCode
+                    + ", messageId=" + uDianPackage.getMessageId());
+        }
         try {
             asyncWriteData(uDianPackage);
-            log.info("request to pileCode: [{}] messageId [{}]  wait for response", uDianPackage.getPileCode(),
+            log.info("request to pileCode: [{}] messageId [{}]  wait for response", routePileCode,
                     uDianPackage.getMessageId());
             return future.get(5, TimeUnit.SECONDS);
         } catch (InterruptedException e) {
             Thread.currentThread().interrupt();
-            throw new RuntimeException(e.getMessage());
+            throw new RuntimeException(e);
         } catch (ExecutionException e) {
-            throw new RuntimeException(e.getMessage());
+            throw new RuntimeException(e);
         } catch (TimeoutException e) {
-            throw new RuntimeException(uDianPackage.getPileCode() + " response timeout for 5 seconds");
+            throw new RuntimeException(routePileCode + " response timeout for 5 seconds");
         } finally {
-            completableFutureMap.remove(key);
+            // 仅移除本次请求注册的等待项，避免误删同一 key 的后续请求
+            completableFutureMap.remove(key, pending);
         }
     }
 
