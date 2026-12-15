@@ -106,8 +106,7 @@ public class UDianPackage {
     }
 
     public int getDeviceType() {
-        return (physicalId & 0xFF);
-
+        return (physicalId >>> 24) & 0xFF;
     }
 
     public int getPileCode() {

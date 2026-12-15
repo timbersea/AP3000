@@ -28,11 +28,11 @@
     </appender>
 
     <!-- 框架日志级别 -->
-    <logger name="org.springframework" level="INFO"/>
-    <logger name="_org.springframework.web.servlet.HandlerMapping.Mappings" level="debug"/>
+    <!--    <logger name="org.springframework" level="INFO"/>-->
+    <!--    <logger name="_org.springframework.web.servlet.HandlerMapping.Mappings" level="debug"/>-->
 
     <!-- 根日志 -->
-    <root level="info">
+    <root level="debug">
         <appender-ref ref="STDOUT"/>
         <!--        <appender-ref ref="FILE"/>-->
     </root>

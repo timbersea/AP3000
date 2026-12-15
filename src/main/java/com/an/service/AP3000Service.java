@@ -32,19 +32,21 @@ public class AP3000Service {
 
 
     /**
-     *
-     * @param pileCode 设备code
-     * @param command  指令编码
-     * @param data     指令数据
-     * @return
-     * @
+     * 写入协议定义的 16 字节订单编号；兼容旧版调用方传入的 8 字节订单号（高 8 字节补 0）。
      */
-    public ByteBuf send(int pileCode, byte command, ByteBuffer data) {
-        byte[] payload = new byte[data.remaining()];
-        data.get(payload);
-        UDianPackage uDianPackage = new UDianPackage(pileCode, command, payload);
-        UDianPackage response = GlobalContext.requestAndResponse(uDianPackage);
-        return Unpooled.buffer(response.getData().length).writeBytes(response.getData());
+    private static void writeOrderId16(ByteBuf buffer, byte[] orderId) {
+        byte[] value = orderId == null ? new byte[0] : orderId;
+        if (value.length == 16) {
+            buffer.writeBytes(value);
+            return;
+        }
+        byte[] field = new byte[16];
+        if (value.length <= 8) {
+            System.arraycopy(value, 0, field, 8, value.length);
+        } else {
+            System.arraycopy(value, 0, field, 0, 16);
+        }
+        buffer.writeBytes(field);
     }
 
     /**
@@ -57,39 +59,19 @@ public class AP3000Service {
     }
 
     /**
-     * 服务器开始、停止充电操作（82 指令）
      *
+     * @param pileCode 设备code
+     * @param command  指令编码
+     * @param data     指令数据
+     * @return
+     * @
      */
-    public StartChargeResp startChargeCommand(StartCharge p) {
-        ByteBuf toWrite = Unpooled.buffer(35);
-        toWrite.writeByte(p.getFeeType());
-        toWrite.writeIntLE(p.getBalanceValidateDate());
-        toWrite.writeByte(p.getPort());
-        toWrite.writeByte(p.getChargeCommand());
-        toWrite.writeShortLE(p.getChargeTimeElectric());
-        toWrite.writeLongLE(0L);
-        toWrite.writeBytes(p.getOrderId());
-        toWrite.writeShortLE(p.getMaxChargeTime());
-        toWrite.writeShortLE(p.getMaxChargePower());
-        toWrite.writeByte(p.getQRCodeLight());
-        toWrite.writeByte(p.getLongChargeMode());
-        toWrite.writeShortLE(p.getExtraChargeTime());
-        toWrite.writeByte(p.getSkipShortCircuitCheck());
-        UDianPackage toSend = new UDianPackage(p.getPileCode(), (byte) 0x82, UDianPackage.toByteArray(toWrite));
-        toWrite.release();
-
-        UDianPackage response = GlobalContext.requestAndResponse(toSend);
-        byte[] data = response.getData();
-        ByteBuf buffer = Unpooled.copiedBuffer(data);
-        StartChargeResp startChargeResp = new StartChargeResp();
-        startChargeResp.setResp(buffer.readByte());
-        byte[] bytes = new byte[16];
-        buffer.readBytes(bytes);
-        startChargeResp.setOrderId(p.getOrderId());
-        startChargeResp.setPort(buffer.readByte());
-        startChargeResp.setWaitPort(buffer.readShortLE());
-        buffer.release();
-        return startChargeResp;
+    public byte[] send(int pileCode, byte command, ByteBuffer data) {
+        byte[] payload = new byte[data.remaining()];
+        data.get(payload);
+        UDianPackage uDianPackage = new UDianPackage(pileCode, command, payload);
+        UDianPackage response = GlobalContext.requestAndResponse(uDianPackage);
+        return response.getData();
     }
 
     /**
@@ -253,6 +235,50 @@ public class AP3000Service {
     }
 
     /**
+     * 服务器开始、停止充电操作（82 指令）
+     *
+     */
+    public StartChargeResp startChargeCommand(StartCharge p) {
+        ByteBuf toWrite = Unpooled.buffer(34);
+        byte[] payload;
+        try {
+            toWrite.writeByte(p.getFeeType());
+            toWrite.writeIntLE(p.getBalanceValidateDate());
+            toWrite.writeByte(p.getPort());
+            toWrite.writeByte(p.getChargeCommand());
+            toWrite.writeShortLE(p.getChargeTimeElectric());
+            writeOrderId16(toWrite, p.getOrderId());
+            toWrite.writeShortLE(p.getMaxChargeTime());
+            toWrite.writeShortLE(p.getMaxChargePower());
+            toWrite.writeByte(p.getQRCodeLight());
+            toWrite.writeByte(p.getLongChargeMode());
+            toWrite.writeShortLE(p.getExtraChargeTime());
+            toWrite.writeByte(p.getSkipShortCircuitCheck());
+            payload = UDianPackage.toByteArray(toWrite);
+        } finally {
+            toWrite.release();
+        }
+        UDianPackage toSend = new UDianPackage(p.getPileCode(), (byte) 0x82, payload);
+
+        UDianPackage response = GlobalContext.requestAndResponse(toSend);
+        byte[] data = response.getData();
+        ByteBuf buffer = Unpooled.copiedBuffer(data);
+        StartChargeResp startChargeResp = new StartChargeResp();
+        try {
+            startChargeResp.setPileCode(p.getPileCode());
+            startChargeResp.setResp(buffer.readByte());
+            byte[] bytes = new byte[16];
+            buffer.readBytes(bytes);
+            startChargeResp.setOrderId(bytes);
+            startChargeResp.setPort(buffer.readByte());
+            startChargeResp.setWaitPort(buffer.readShortLE());
+        } finally {
+            buffer.release();
+        }
+        return startChargeResp;
+    }
+
+    /**
      * 服务器查询当前设备参数（90、91、92、93、94 指令）
      *
      */
@@ -262,14 +288,18 @@ public class AP3000Service {
         UDianPackage response = GlobalContext.requestAndResponse(uDianPackage);
 
         PowerSettings1 powerSettings1 = new PowerSettings1();
+        powerSettings1.setPileCode(pileCode);
         ByteBuf buffer = Unpooled.copiedBuffer(response.getData());
-        powerSettings1.setPullOutPower(buffer.readShortLE());
-        powerSettings1.setPullOutPowerRecognitionTime(buffer.readShortLE());
-        powerSettings1.setFloatChargePercentage(buffer.readByte());
-        powerSettings1.setFloatChargeStatusRecognitionTime(buffer.readShortLE());
-        powerSettings1.setFloatChargeTime(buffer.readShortLE());
-        powerSettings1.setHeartbeatReportingInterval(buffer.readShortLE());
-        buffer.release();
+        try {
+            powerSettings1.setPullOutPower(buffer.readShortLE());
+            powerSettings1.setPullOutPowerRecognitionTime(buffer.readShortLE());
+            powerSettings1.setFloatChargePercentage(buffer.readByte());
+            powerSettings1.setFloatChargeStatusRecognitionTime(buffer.readShortLE());
+            powerSettings1.setFloatChargeTime(buffer.readShortLE());
+            powerSettings1.setHeartbeatReportingInterval(buffer.readShortLE());
+        } finally {
+            buffer.release();
+        }
         return powerSettings1;
     }
 
@@ -285,22 +315,26 @@ public class AP3000Service {
         ByteBuf byteBuf = Unpooled.copiedBuffer(response.getData());
 
         PowerSettings2 powerSettings2 = new PowerSettings2();
+        powerSettings2.setPileCode(pileCode);
 
-        powerSettings2.setDynamicOverloadPower(byteBuf.readShortLE());
-        powerSettings2.setDynamicOverloadRecognitionTime(byteBuf.readShortLE());
-        powerSettings2.setDynamicOverloadStartTime(byteBuf.readShortLE());
-        powerSettings2.setPullOutInterferencePower(byteBuf.readByte());
-        powerSettings2.setPullOutInterferenceRecognitionTime(byteBuf.readShortLE());
-        powerSettings2.setFloatChargeSecondRecognitionTime(byteBuf.readShortLE());
-        powerSettings2.setFloatChargeSecondStatusRecognitionTime(byteBuf.readShortLE());
-        powerSettings2.setMinimumPower(byteBuf.readShortLE());
-        powerSettings2.setMinimumPowerRecognitionTime(byteBuf.readShortLE());
-        powerSettings2.setSecondMaxPowerTime(byteBuf.readShortLE());
-        powerSettings2.setEnvironmentalAlarmTemperature(byteBuf.readByte());
-        powerSettings2.setPortAlarmTemperature(byteBuf.readByte());
-        powerSettings2.setOpenCloseDetectionUserPullOut(byteBuf.readByte());
-        powerSettings2.setQrCodeLight(byteBuf.readByte());
-        byteBuf.release();
+        try {
+            powerSettings2.setDynamicOverloadPower(byteBuf.readShortLE());
+            powerSettings2.setDynamicOverloadRecognitionTime(byteBuf.readShortLE());
+            powerSettings2.setDynamicOverloadStartTime(byteBuf.readShortLE());
+            powerSettings2.setPullOutInterferencePower(byteBuf.readByte());
+            powerSettings2.setPullOutInterferenceRecognitionTime(byteBuf.readShortLE());
+            powerSettings2.setFloatChargeSecondRecognitionTime(byteBuf.readShortLE());
+            powerSettings2.setFloatChargeSecondStatusRecognitionTime(byteBuf.readShortLE());
+            powerSettings2.setMinimumPower(byteBuf.readShortLE());
+            powerSettings2.setMinimumPowerRecognitionTime(byteBuf.readShortLE());
+            powerSettings2.setSecondMaxPowerTime(byteBuf.readShortLE());
+            powerSettings2.setEnvironmentalAlarmTemperature(byteBuf.readByte());
+            powerSettings2.setPortAlarmTemperature(byteBuf.readByte());
+            powerSettings2.setOpenCloseDetectionUserPullOut(byteBuf.readByte());
+            powerSettings2.setQrCodeLight(byteBuf.readByte());
+        } finally {
+            byteBuf.release();
+        }
 
         return powerSettings2;
     }
@@ -317,24 +351,37 @@ public class AP3000Service {
         ByteBuf byteBuf = Unpooled.copiedBuffer(response.getData());
 
         PowerSettings2 powerSettings2 = new PowerSettings2();
+        powerSettings2.setPileCode(pileCode);
 
-        powerSettings2.setDynamicOverloadPower(byteBuf.readShortLE());
-        powerSettings2.setDynamicOverloadRecognitionTime(byteBuf.readShortLE());
-        powerSettings2.setDynamicOverloadStartTime(byteBuf.readShortLE());
-        powerSettings2.setPullOutInterferencePower(byteBuf.readByte());
-        powerSettings2.setPullOutInterferenceRecognitionTime(byteBuf.readShortLE());
-        powerSettings2.setFloatChargeSecondRecognitionTime(byteBuf.readShortLE());
-        powerSettings2.setFloatChargeSecondStatusRecognitionTime(byteBuf.readShortLE());
-        powerSettings2.setMinimumPower(byteBuf.readShortLE());
-        powerSettings2.setMinimumPowerRecognitionTime(byteBuf.readShortLE());
-        powerSettings2.setSecondMaxPowerTime(byteBuf.readShortLE());
-        powerSettings2.setEnvironmentalAlarmTemperature(byteBuf.readByte());
-        powerSettings2.setPortAlarmTemperature(byteBuf.readByte());
-        powerSettings2.setOpenCloseDetectionUserPullOut(byteBuf.readByte());
-        powerSettings2.setQrCodeLight(byteBuf.readByte());
-        byteBuf.release();
+        try {
+            powerSettings2.setDynamicOverloadPower(byteBuf.readShortLE());
+            powerSettings2.setDynamicOverloadRecognitionTime(byteBuf.readShortLE());
+            powerSettings2.setDynamicOverloadStartTime(byteBuf.readShortLE());
+            powerSettings2.setPullOutInterferencePower(byteBuf.readByte());
+            powerSettings2.setPullOutInterferenceRecognitionTime(byteBuf.readShortLE());
+            powerSettings2.setFloatChargeSecondRecognitionTime(byteBuf.readShortLE());
+            powerSettings2.setFloatChargeSecondStatusRecognitionTime(byteBuf.readShortLE());
+            powerSettings2.setMinimumPower(byteBuf.readShortLE());
+            powerSettings2.setMinimumPowerRecognitionTime(byteBuf.readShortLE());
+            powerSettings2.setSecondMaxPowerTime(byteBuf.readShortLE());
+            powerSettings2.setEnvironmentalAlarmTemperature(byteBuf.readByte());
+            powerSettings2.setPortAlarmTemperature(byteBuf.readByte());
+            powerSettings2.setOpenCloseDetectionUserPullOut(byteBuf.readByte());
+            powerSettings2.setQrCodeLight(byteBuf.readByte());
+        } finally {
+            byteBuf.release();
+        }
 
         return powerSettings2;
+    }
+
+    /**
+     * 服务器查询当前设备参数（90、91、92、93、94 指令）
+     *
+     */
+    @Deprecated
+    public MaxTimePower query94(int pileCode) {
+        return null;
     }
 
     /**
@@ -348,47 +395,19 @@ public class AP3000Service {
         UDianPackage response = GlobalContext.requestAndResponse(uDianPackage);
         ByteBuf byteBuf = Unpooled.copiedBuffer(response.getData());
         UserCard userCard = new UserCard();
-        userCard.setUserSector(byteBuf.readByte());
-        byte[] password = new byte[6];
-        byteBuf.readBytes(password);
-        userCard.setUesrCardPassword(password);
-        byte[] newPassword = new byte[6];
-        byteBuf.readBytes(newPassword);
-        userCard.setNewCardPassword(newPassword);
-        byteBuf.release();
+        userCard.setPileCode(pileCode);
+        try {
+            userCard.setUserSector(byteBuf.readByte());
+            byte[] password = new byte[6];
+            byteBuf.readBytes(password);
+            userCard.setUesrCardPassword(password);
+            byte[] newPassword = new byte[6];
+            byteBuf.readBytes(newPassword);
+            userCard.setNewCardPassword(newPassword);
+        } finally {
+            byteBuf.release();
+        }
         return userCard;
-    }
-
-    /**
-     * 服务器查询当前设备参数（90、91、92、93、94 指令）
-     *
-     */
-    @Deprecated
-    public MaxTimePower query94(int pileCode) {
-        return null;
-    }
-
-    /**
-     *
-     * 服务器读取EEPROM的数据（8B指令）
-     */
-    public ReadEEPROMResp readEEPROM(ReadEEPROM p) {
-
-        ByteBuf toWrite = Unpooled.buffer();
-        toWrite.writeShortLE(p.getEEPROM());
-        toWrite.writeByte(p.getDatalength());
-        byte[] bytes = UDianPackage.toByteArray(toWrite);
-        toWrite.release();
-
-        UDianPackage uDianPackage = new UDianPackage(p.getPileCode(), (byte) 0x8B, bytes);
-        UDianPackage response = GlobalContext.requestAndResponse(uDianPackage);
-
-        ReadEEPROMResp readEEPROMResp = new ReadEEPROMResp();
-        readEEPROMResp.setIsSuccess(response.getData()[0]);
-        byte[] eepromdata = new byte[response.getData().length - 1];
-        System.arraycopy(response.getData(), 1, eepromdata, 0, response.getData().length - 1);
-        readEEPROMResp.setEEPROMData(eepromdata);
-        return readEEPROMResp;
     }
 
     /**
@@ -442,24 +461,27 @@ public class AP3000Service {
     }
 
     /**
-     * 充电柜停止充电，但不开柜门（72指令）
      *
+     * 服务器读取EEPROM的数据（8B指令）
      */
-    public StopChargeResp stopCharge(StopCharge p) {
-        ByteBuf toWrite = Unpooled.buffer(17);
-        toWrite.writeByte(p.getPort());
-        toWrite.writeLongLE(0L);
-        toWrite.writeBytes(p.getOrderNo());
-        UDianPackage uDianPackage = new UDianPackage(p.getPileCode(), (byte) 0x72, UDianPackage.toByteArray(toWrite));
-        toWrite.release();
-        UDianPackage response = GlobalContext.requestAndResponse(uDianPackage);
-        StopChargeResp stopChargeResp = new StopChargeResp();
+    public ReadEEPROMResp readEEPROM(ReadEEPROM p) {
 
-        ByteBuf byteBuf = Unpooled.copiedBuffer(response.getData());
-        stopChargeResp.setResp(byteBuf.readByte());
-        stopChargeResp.setOrderNo(p.getOrderNo());
-        byteBuf.release();
-        return stopChargeResp;
+        ByteBuf toWrite = Unpooled.buffer();
+        toWrite.writeShortLE(p.getEEPROM());
+        toWrite.writeByte(p.getDatalength());
+        byte[] bytes = UDianPackage.toByteArray(toWrite);
+        toWrite.release();
+
+        UDianPackage uDianPackage = new UDianPackage(p.getPileCode(), (byte) 0x8B, bytes);
+        UDianPackage response = GlobalContext.requestAndResponse(uDianPackage);
+
+        ReadEEPROMResp readEEPROMResp = new ReadEEPROMResp();
+        readEEPROMResp.setPileCode(p.getPileCode());
+        readEEPROMResp.setIsSuccess(response.getData()[0]);
+        byte[] eepromdata = new byte[response.getData().length - 1];
+        System.arraycopy(response.getData(), 1, eepromdata, 0, response.getData().length - 1);
+        readEEPROMResp.setEEPROMData(eepromdata);
+        return readEEPROMResp;
     }
 
     /**
@@ -529,6 +551,40 @@ public class AP3000Service {
         return response.getData()[0];
     }
 
+    /**
+     * 充电柜停止充电，但不开柜门（72指令）
+     *
+     */
+    public StopChargeResp stopCharge(StopCharge p) {
+        ByteBuf toWrite = Unpooled.buffer(17);
+        byte[] payload;
+        try {
+            toWrite.writeByte(p.getPort());
+            writeOrderId16(toWrite, p.getOrderNo());
+            payload = UDianPackage.toByteArray(toWrite);
+        } finally {
+            toWrite.release();
+        }
+        UDianPackage uDianPackage = new UDianPackage(p.getPileCode(), (byte) 0x72, payload);
+        UDianPackage response = GlobalContext.requestAndResponse(uDianPackage);
+        StopChargeResp stopChargeResp = new StopChargeResp();
+
+        ByteBuf byteBuf = Unpooled.copiedBuffer(response.getData());
+        try {
+            stopChargeResp.setPileCode(p.getPileCode());
+            stopChargeResp.setResp(byteBuf.readByte());
+            byte[] orderNo = p.getOrderNo();
+            if (byteBuf.readableBytes() >= 16) {
+                orderNo = new byte[16];
+                byteBuf.readBytes(orderNo);
+            }
+            stopChargeResp.setOrderNo(orderNo);
+        } finally {
+            byteBuf.release();
+        }
+        return stopChargeResp;
+    }
+
     private FirmwareUpdateResp getFirmwareUpdateResp(byte command, short totalPackage, short currentPackage,
                                                      byte[] firmware, int pileCode) {
         ByteBuf toWrite = Unpooled.buffer(4 + firmware.length);
@@ -540,12 +596,15 @@ public class AP3000Service {
 
         UDianPackage response = GlobalContext.requestAndResponse(uDianPackage);
         FirmwareUpdateResp firmwareUpdateResp = new FirmwareUpdateResp();
+        firmwareUpdateResp.setPileCode(pileCode);
 
         ByteBuf buffer = Unpooled.copiedBuffer(response.getData());
-
-        firmwareUpdateResp.setResult(buffer.readByte());
-        firmwareUpdateResp.setCurrentPackage(buffer.readShortLE());
-        buffer.release();
+        try {
+            firmwareUpdateResp.setResult(buffer.readByte());
+            firmwareUpdateResp.setCurrentPackage(buffer.readShortLE());
+        } finally {
+            buffer.release();
+        }
         return firmwareUpdateResp;
     }
 }

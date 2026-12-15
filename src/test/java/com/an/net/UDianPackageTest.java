@@ -50,6 +50,15 @@ public class UDianPackageTest {
     }
 
     @Test
+    public void testDeviceTypeUsesHighByteOfPhysicalId() {
+        int physicalId = UDianPackage.pileCode2PhysicalId(14100694, (byte) 0x04);
+        UDianPackage uDianPackage = new UDianPackage();
+        uDianPackage.setPhysicalId(physicalId);
+        Assertions.assertEquals(0x04, uDianPackage.getDeviceType());
+        Assertions.assertEquals((byte) 0x04, uDianPackage.physicalId2Type());
+    }
+
+    @Test
     public void testGenerateMessageId() {
         for (int i = 0; i < 200; i++) {
             log.info("testGenerateMessageId:[{}]", UDianPackage.generateMessageId());

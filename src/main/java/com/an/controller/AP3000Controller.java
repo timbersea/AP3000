@@ -1,5 +1,6 @@
 package com.an.controller;
 
+import com.an.common.ApiResponse;
 import com.an.dto.FirmwareUpdate;
 import com.an.dto.FirmwareUpdateF8;
 import com.an.dto.FirmwareUpdateResp;
@@ -20,10 +21,10 @@ import com.an.dto.UserCard;
 import com.an.dto.Voice;
 import com.an.dto.WriteEEPROM;
 import com.an.service.AP3000Service;
-import io.netty.buffer.ByteBuf;
 import jakarta.annotation.Resource;
 import org.springframework.web.bind.annotation.PostMapping;
 import org.springframework.web.bind.annotation.RequestBody;
+import org.springframework.web.bind.annotation.RequestParam;
 import org.springframework.web.bind.annotation.RestController;
 
 import java.nio.ByteBuffer;
@@ -40,8 +41,10 @@ public class AP3000Controller {
 
 
     @PostMapping("/send")
-    public Callable<ByteBuf> send(int pileCode, byte command, ByteBuffer data) {
-        return () -> ap3000Service.send(pileCode, command, data);
+    public Callable<ApiResponse<byte[]>> send(@RequestParam int pileCode, @RequestParam byte command,
+                                              @RequestBody(required = false) byte[] data) {
+        byte[] payload = data == null ? new byte[0] : data;
+        return () -> ApiResponse.ok(ap3000Service.send(pileCode, command, ByteBuffer.wrap(payload)));
     }
 
 
@@ -185,8 +188,8 @@ public class AP3000Controller {
 
 
     @PostMapping("/temporaryQRCode")
-    public Callable<Byte> temporaryQRCode(int pileCode, ByteBuffer p) {
-        return () -> ap3000Service.temporaryQRCode(pileCode, p);
+    public Callable<Byte> temporaryQRCode(@RequestParam int pileCode, @RequestBody byte[] p) {
+        return () -> ap3000Service.temporaryQRCode(pileCode, ByteBuffer.wrap(p));
     }
 
 
